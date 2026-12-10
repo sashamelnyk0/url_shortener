@@ -1,0 +1,110 @@
+package com.sasha.urlshortener.link;
+
+import com.jayway.jsonpath.JsonPath;
+import com.sasha.urlshortener.TestcontainersConfiguration;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
+class LinkFlowIntegrationTest {
+
+    @Autowired
+    MockMvc mockMvc;
+
+    private String createLink(String json) throws Exception {
+        String body = mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return JsonPath.read(body, "$.short_code");
+    }
+
+    @Test
+    void createdLinkRedirectsToOriginalUrl() throws Exception {
+        mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "long_url": "https://github.com" }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(header().exists("Location"))
+                .andExpect(jsonPath("$.short_code").isString())
+                .andExpect(jsonPath("$.short_url").isString());
+
+        String code = createLink("""
+                { "long_url": "https://spring.io" }
+                """);
+
+        mockMvc.perform(get("/" + code))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "https://spring.io"));
+    }
+
+    @Test
+    void customAliasWorksAndInfoEndpointReturnsDetails() throws Exception {
+        String code = createLink("""
+                { "long_url": "https://github.com", "custom_alias": "my-github" }
+                """);
+
+        mockMvc.perform(get("/api/links/" + code))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.short_code").value("my-github"))
+                .andExpect(jsonPath("$.long_url").value("https://github.com"))
+                .andExpect(jsonPath("$.clicks").value(0));
+    }
+
+    @Test
+    void duplicateAliasReturns409() throws Exception {
+        createLink("""
+                { "long_url": "https://a.com", "custom_alias": "taken-alias" }
+                """);
+
+        mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "long_url": "https://b.com", "custom_alias": "taken-alias" }
+                                """))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void invalidUrlReturns400() throws Exception {
+        mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "long_url": "not-a-url" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.longUrl").exists());
+    }
+
+    @Test
+    void reservedAliasReturns400() throws Exception {
+        mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "long_url": "https://a.com", "custom_alias": "admin" }
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void unknownCodeReturns404() throws Exception {
+        mockMvc.perform(get("/doesNotExist"))
+                .andExpect(status().isNotFound());
+    }
+}
