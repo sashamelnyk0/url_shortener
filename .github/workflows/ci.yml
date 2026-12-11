@@ -33,3 +33,6 @@ jobs:
         with:
           name: test-reports
           path: target/surefire-reports/
+
+      - name: Build Docker image
+        run: docker build -t url-shortener:ci .
