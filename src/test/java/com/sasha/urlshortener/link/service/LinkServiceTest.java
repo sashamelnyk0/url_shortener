@@ -39,13 +39,14 @@ class LinkServiceTest {
     @Mock CodeGenerator codeGenerator;
     @Mock LinkMapper linkMapper;
     @Mock LinkCache linkCache;
+    @Mock ClickCounter clickCounter;
 
     LinkService service;
 
     @BeforeEach
     void setUp() {
         service = new LinkService(linkRepository, linkClickRepository,
-                codeGenerator, linkMapper, linkCache, BASE_URL);
+                codeGenerator, linkMapper, linkCache, clickCounter, BASE_URL);
     }
 
     private void saveReturnsTheSavedLink() {
@@ -242,6 +243,45 @@ class LinkServiceTest {
 
             verify(linkCache, never()).put(any());
         }
+        @Test
+        void redirectFromCacheIsCounted() {
+            when(linkCache.get("abc1234")).thenReturn(Optional.of(LONG_URL));
+
+            service.resolve("abc1234");
+
+            verify(clickCounter).increment("abc1234");
+        }
+
+        @Test
+        void redirectFromDatabaseIsCounted() {
+            when(linkRepository.findByShortCode("abc1234"))
+                    .thenReturn(Optional.of(new Link("abc1234", LONG_URL, null)));
+
+            service.resolve("abc1234");
+
+            verify(clickCounter).increment("abc1234");
+        }
+
+        @Test
+        void unknownCodeIsNotCounted() {
+            when(linkRepository.findByShortCode("nope123")).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.resolve("nope123"))
+                    .isInstanceOf(LinkNotFoundException.class);
+
+            verify(clickCounter, never()).increment(any());
+        }
+
+        @Test
+        void expiredLinkIsNotCounted() {
+            when(linkRepository.findByShortCode("old1234"))
+                    .thenReturn(Optional.of(new Link("old1234", LONG_URL, Instant.now().minusSeconds(60))));
+
+            assertThatThrownBy(() -> service.resolve("old1234"))
+                    .isInstanceOf(LinkExpiredException.class);
+
+            verify(clickCounter, never()).increment(any());
+        }
     }
 
     // ===================== getInfo() =====================
@@ -281,6 +321,20 @@ class LinkServiceTest {
                     .isInstanceOf(LinkNotFoundException.class);
 
             verifyNoInteractions(linkClickRepository);
+        }
+
+        @Test
+        void addsPendingRedisClicksToStoredClicks() {
+            var link = new Link("abc1234", LONG_URL, null);
+            LinkClick stored = mock(LinkClick.class);
+            when(stored.getClicks()).thenReturn(42L);
+            when(linkRepository.findByShortCode("abc1234")).thenReturn(Optional.of(link));
+            when(linkClickRepository.findById("abc1234")).thenReturn(Optional.of(stored));
+            when(clickCounter.pending("abc1234")).thenReturn(5L);
+
+            service.getInfo("abc1234");
+
+            verify(linkMapper).toInfoResponse(link, 47L);
         }
     }
 }

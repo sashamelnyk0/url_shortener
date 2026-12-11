@@ -48,3 +48,5 @@ app:
   cache-ttl: 24h
   rate-limit:
     creates-per-minute: 10
+  clicks:
+    flush-interval-ms: 60000

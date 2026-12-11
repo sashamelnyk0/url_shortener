@@ -38,18 +38,21 @@ public class LinkService {
     private final String baseUrl;
     private final String ownHost;
     private final LinkCache linkCache;
+    private final ClickCounter clickCounter;
 
     public LinkService(LinkRepository linkRepository,
                        LinkClickRepository linkClickRepository,
                        CodeGenerator codeGenerator,
                        LinkMapper linkMapper,
                        LinkCache linkCache,
+                       ClickCounter clickCounter,
                        @Value("${app.base-url}") String baseUrl) {
         this.linkRepository = linkRepository;
         this.linkClickRepository = linkClickRepository;
         this.codeGenerator = codeGenerator;
         this.linkMapper = linkMapper;
         this.linkCache = linkCache;
+        this.clickCounter = clickCounter;
         this.baseUrl = baseUrl;
         this.ownHost = URI.create(baseUrl).getHost();
     }
@@ -108,31 +111,33 @@ public class LinkService {
     // ===================== REDIRECT =====================
 
     public String resolve(String code) {
-        Optional<String> cached = linkCache.get(code);
-        if (cached.isPresent()) {
-            return cached.get();
-        }
+        String url = linkCache.get(code)
+                .orElseGet(() -> loadFromDatabase(code));
 
+        clickCounter.increment(code);
+        return url;
+    }
+
+    private String loadFromDatabase(String code) {
         Link link = findLink(code);
         if (link.isExpired(Instant.now())) {
             throw new LinkExpiredException(code);
         }
-
         linkCache.put(link);
         return link.getOriginalUrl();
     }
-
     // ===================== STATS =====================
 
     @Transactional(readOnly = true)
     public LinkInfoResponse getInfo(String code) {
         Link link = findLink(code);
 
-        long clicks = linkClickRepository.findById(code)
+        long stored = linkClickRepository.findById(code)
                 .map(LinkClick::getClicks)
                 .orElse(0L);
+        long pending = clickCounter.pending(code);
 
-        return linkMapper.toInfoResponse(link, clicks);
+        return linkMapper.toInfoResponse(link, stored + pending);
     }
 
     // ===================== HELPERS =====================
