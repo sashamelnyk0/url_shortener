@@ -1,9 +1,6 @@
 package com.sasha.urlshortener.common;
 
-import com.sasha.urlshortener.link.exception.AliasAlreadyTakenException;
-import com.sasha.urlshortener.link.exception.LinkExpiredException;
-import com.sasha.urlshortener.link.exception.LinkNotFoundException;
-import com.sasha.urlshortener.link.exception.NotSupportedAliasException;
+import com.sasha.urlshortener.link.exception.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -45,6 +42,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(NotSupportedAliasException.class)
     public ProblemDetail handleReservedAlias(NotSupportedAliasException e) {
         return problem(HttpStatus.BAD_REQUEST, "Alias not allowed", e.getMessage());
+    }
+
+    @ExceptionHandler(InvalidUrlException.class)
+    public ProblemDetail handleInvalidUrl(InvalidUrlException e) {
+        return problem(HttpStatus.BAD_REQUEST, "Invalid URL", e.getMessage());
     }
 
     // ===================== @Valid failures =====================

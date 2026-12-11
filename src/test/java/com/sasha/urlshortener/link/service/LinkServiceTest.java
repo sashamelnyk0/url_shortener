@@ -8,10 +8,7 @@ import com.sasha.urlshortener.link.LinkRepository;
 import com.sasha.urlshortener.link.dto.CreateLinkRequest;
 import com.sasha.urlshortener.link.dto.CreateLinkResponse;
 import com.sasha.urlshortener.link.dto.LinkInfoResponse;
-import com.sasha.urlshortener.link.exception.AliasAlreadyTakenException;
-import com.sasha.urlshortener.link.exception.LinkExpiredException;
-import com.sasha.urlshortener.link.exception.LinkNotFoundException;
-import com.sasha.urlshortener.link.exception.NotSupportedAliasException;
+import com.sasha.urlshortener.link.exception.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -160,6 +157,14 @@ class LinkServiceTest {
             service.create(new CreateLinkRequest(LONG_URL, "   ", null));
 
             assertThat(captureSavedLink().getShortCode()).isEqualTo("abc1234");
+        }
+        @Test
+        void rejectsLinksToOwnDomain() {
+            assertThatThrownBy(() -> service.create(
+                    new CreateLinkRequest("http://localhost:8080/abc1234", null, null)))
+                    .isInstanceOf(InvalidUrlException.class);
+
+            verifyNoInteractions(linkRepository);
         }
     }
 

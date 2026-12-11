@@ -8,10 +8,7 @@ import com.sasha.urlshortener.link.LinkRepository;
 import com.sasha.urlshortener.link.dto.CreateLinkRequest;
 import com.sasha.urlshortener.link.dto.CreateLinkResponse;
 import com.sasha.urlshortener.link.dto.LinkInfoResponse;
-import com.sasha.urlshortener.link.exception.AliasAlreadyTakenException;
-import com.sasha.urlshortener.link.exception.LinkExpiredException;
-import com.sasha.urlshortener.link.exception.LinkNotFoundException;
-import com.sasha.urlshortener.link.exception.NotSupportedAliasException;
+import com.sasha.urlshortener.link.exception.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.net.URI;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Set;
@@ -41,6 +39,7 @@ public class LinkService {
     private final CodeGenerator codeGenerator;
     private final LinkMapper linkMapper;
     private final String baseUrl;
+    private final String ownHost;
 
     public LinkService(LinkRepository linkRepository,
                        LinkClickRepository linkClickRepository,
@@ -52,16 +51,26 @@ public class LinkService {
         this.codeGenerator = codeGenerator;
         this.linkMapper = linkMapper;
         this.baseUrl = baseUrl;
+        this.ownHost = URI.create(baseUrl).getHost();
     }
 
     // ===================== CREATE =====================
 
     public CreateLinkResponse create(CreateLinkRequest request) {
+        rejectOwnDomain(request.longUrl());
+
         Link saved = StringUtils.hasText(request.customAlias())
                 ? createWithAlias(request)
                 : createWithGeneratedCode(request);
 
         return linkMapper.toCreateResponse(saved, baseUrl);
+    }
+
+    private void rejectOwnDomain(String longUrl) {
+        String host = URI.create(longUrl).getHost();
+        if (host != null && host.equalsIgnoreCase(ownHost)) {
+            throw new InvalidUrlException(longUrl, "cannot point to this service itself");
+        }
     }
 
     private Link createWithAlias(CreateLinkRequest request) {

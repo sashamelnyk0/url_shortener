@@ -10,6 +10,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Instant;
+
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -23,6 +25,9 @@ class LinkFlowIntegrationTest {
 
     @Autowired
     MockMvc mockMvc;
+
+    @Autowired
+    LinkRepository linkRepository;
 
     private String createLink(String json) throws Exception {
         String body = mockMvc.perform(post("/api/links")
@@ -106,5 +111,84 @@ class LinkFlowIntegrationTest {
     void unknownCodeReturns404() throws Exception {
         mockMvc.perform(get("/doesNotExist"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void expiredLinkReturns410() throws Exception {
+        linkRepository.saveAndFlush(new Link("expired-1", "https://github.com",
+                Instant.now().minusSeconds(60)));
+
+        mockMvc.perform(get("/expired-1"))
+                .andExpect(status().isGone());
+    }
+
+    @Test
+    void linkWithFutureExpiryStillRedirects() throws Exception {
+        String code = createLink("""
+                { "long_url": "https://github.com", "expires_at": "2099-01-01T00:00:00Z" }
+                """);
+
+        mockMvc.perform(get("/" + code))
+                .andExpect(status().isFound());
+    }
+
+    @Test
+    void pastExpiryDateIsRejected() throws Exception {
+        mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "long_url": "https://github.com", "expires_at": "2020-01-01T00:00:00Z" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.expiresAt").exists());
+    }
+
+    @Test
+    void urlWithSpaceReturns400Not500() throws Exception {
+        mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "long_url": "https://a b.com" }
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void javascriptUrlIsRejected() throws Exception {
+        mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "long_url": "javascript:alert(1)" }
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void linkToOwnDomainIsRejected() throws Exception {
+        mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "long_url": "http://localhost:8080/abc1234" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Invalid URL"));
+    }
+
+    @Test
+    void malformedJsonReturns400() throws Exception {
+        mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{ this is not json"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void badDateFormatReturns400() throws Exception {
+        mockMvc.perform(post("/api/links")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "long_url": "https://github.com", "expires_at": "tomorrow" }
+                                """))
+                .andExpect(status().isBadRequest());
     }
 }
