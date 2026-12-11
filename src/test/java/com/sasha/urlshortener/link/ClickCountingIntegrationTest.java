@@ -17,7 +17,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = "app.scheduling.enabled=false")
+@SpringBootTest(properties = {
+        "app.scheduling.enabled=false",
+        "app.rate-limit.max-creates=1000"
+})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class ClickCountingIntegrationTest {

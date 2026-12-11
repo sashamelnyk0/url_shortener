@@ -4,6 +4,8 @@ import com.sasha.urlshortener.link.exception.AliasAlreadyTakenException;
 import com.sasha.urlshortener.link.exception.LinkExpiredException;
 import com.sasha.urlshortener.link.exception.LinkNotFoundException;
 import com.sasha.urlshortener.link.exception.NotSupportedAliasException;
+import com.sasha.urlshortener.ratelimit.RateLimitExceededException;
+import com.sasha.urlshortener.ratelimit.RateLimiter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -12,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,9 +26,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(controllers = GlobalExceptionHandlerTest.ThrowingController.class)
 @Import(GlobalExceptionHandlerTest.ThrowingController.class)
@@ -33,6 +34,9 @@ class GlobalExceptionHandlerTest {
 
     @Autowired
     MockMvc mockMvc;
+
+    @MockitoBean
+    RateLimiter rateLimiter;
 
     @RestController
     @RequestMapping("/test")
@@ -42,6 +46,7 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/alias-taken") void aliasTaken() { throw new AliasAlreadyTakenException("my-link"); }
         @GetMapping("/reserved")    void reserved()   { throw new NotSupportedAliasException("admin"); }
         @GetMapping("/boom")        void boom()       { throw new IllegalStateException("secret internal details"); }
+        @GetMapping("/rate-limited") void rateLimited() { throw new RateLimitExceededException(42); }
 
         @PostMapping("/validate")
         void validate(@Valid @RequestBody TestBody body) { }
@@ -95,5 +100,11 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.title").value("Validation failed"))
                 .andExpect(jsonPath("$.errors.name").exists())
                 .andExpect(jsonPath("$.errors.code").exists());
+    }
+    @Test
+    void rateLimitBecomes429WithRetryAfterHeader() throws Exception {
+        mockMvc.perform(get("/test/rate-limited"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "42"));
     }
 }
