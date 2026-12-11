@@ -7,8 +7,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
 
@@ -28,6 +30,9 @@ class LinkFlowIntegrationTest {
 
     @Autowired
     LinkRepository linkRepository;
+
+    @Autowired
+    StringRedisTemplate redis;
 
     private String createLink(String json) throws Exception {
         String body = mockMvc.perform(post("/api/links")
@@ -190,5 +195,28 @@ class LinkFlowIntegrationTest {
                                 { "long_url": "https://github.com", "expires_at": "tomorrow" }
                                 """))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void createdLinkIsCachedWithTtl() throws Exception {
+        String code = createLink("""
+                { "long_url": "https://github.com" }
+                """);
+
+        assertThat(redis.opsForValue().get("link:" + code)).isEqualTo("https://github.com");
+        assertThat(redis.getExpire("link:" + code)).isPositive();
+    }
+
+    @Test
+    void redirectIsServedFromCacheEvenIfDatabaseRowIsGone() throws Exception {
+        String code = createLink("""
+                { "long_url": "https://github.com" }
+                """);
+
+        linkRepository.delete(linkRepository.findByShortCode(code).orElseThrow());
+
+        mockMvc.perform(get("/" + code))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "https://github.com"));
     }
 }

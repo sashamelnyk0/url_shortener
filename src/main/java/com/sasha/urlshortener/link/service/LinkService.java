@@ -1,10 +1,6 @@
 package com.sasha.urlshortener.link.service;
 
-import com.sasha.urlshortener.link.Link;
-import com.sasha.urlshortener.link.LinkClick;
-import com.sasha.urlshortener.link.LinkClickRepository;
-import com.sasha.urlshortener.link.LinkMapper;
-import com.sasha.urlshortener.link.LinkRepository;
+import com.sasha.urlshortener.link.*;
 import com.sasha.urlshortener.link.dto.CreateLinkRequest;
 import com.sasha.urlshortener.link.dto.CreateLinkResponse;
 import com.sasha.urlshortener.link.dto.LinkInfoResponse;
@@ -20,6 +16,7 @@ import org.springframework.util.StringUtils;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -40,16 +37,19 @@ public class LinkService {
     private final LinkMapper linkMapper;
     private final String baseUrl;
     private final String ownHost;
+    private final LinkCache linkCache;
 
     public LinkService(LinkRepository linkRepository,
                        LinkClickRepository linkClickRepository,
                        CodeGenerator codeGenerator,
                        LinkMapper linkMapper,
+                       LinkCache linkCache,
                        @Value("${app.base-url}") String baseUrl) {
         this.linkRepository = linkRepository;
         this.linkClickRepository = linkClickRepository;
         this.codeGenerator = codeGenerator;
         this.linkMapper = linkMapper;
+        this.linkCache = linkCache;
         this.baseUrl = baseUrl;
         this.ownHost = URI.create(baseUrl).getHost();
     }
@@ -62,6 +62,8 @@ public class LinkService {
         Link saved = StringUtils.hasText(request.customAlias())
                 ? createWithAlias(request)
                 : createWithGeneratedCode(request);
+
+        linkCache.put(saved);
 
         return linkMapper.toCreateResponse(saved, baseUrl);
     }
@@ -105,13 +107,18 @@ public class LinkService {
 
     // ===================== REDIRECT =====================
 
-    @Transactional(readOnly = true)
     public String resolve(String code) {
-        Link link = findLink(code);
+        Optional<String> cached = linkCache.get(code);
+        if (cached.isPresent()) {
+            return cached.get();
+        }
 
+        Link link = findLink(code);
         if (link.isExpired(Instant.now())) {
             throw new LinkExpiredException(code);
         }
+
+        linkCache.put(link);
         return link.getOriginalUrl();
     }
 

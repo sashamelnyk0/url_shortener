@@ -22,6 +22,8 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      timeout: 500ms           # max wait for a Redis command
+      connect-timeout: 500ms   # max wait to connect
 
   docker:
     compose:

@@ -1,10 +1,6 @@
 package com.sasha.urlshortener.link.service;
 
-import com.sasha.urlshortener.link.Link;
-import com.sasha.urlshortener.link.LinkClick;
-import com.sasha.urlshortener.link.LinkClickRepository;
-import com.sasha.urlshortener.link.LinkMapper;
-import com.sasha.urlshortener.link.LinkRepository;
+import com.sasha.urlshortener.link.*;
 import com.sasha.urlshortener.link.dto.CreateLinkRequest;
 import com.sasha.urlshortener.link.dto.CreateLinkResponse;
 import com.sasha.urlshortener.link.dto.LinkInfoResponse;
@@ -28,11 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class LinkServiceTest {
@@ -46,13 +38,14 @@ class LinkServiceTest {
     @Mock LinkClickRepository linkClickRepository;
     @Mock CodeGenerator codeGenerator;
     @Mock LinkMapper linkMapper;
+    @Mock LinkCache linkCache;
 
     LinkService service;
 
     @BeforeEach
     void setUp() {
         service = new LinkService(linkRepository, linkClickRepository,
-                codeGenerator, linkMapper, BASE_URL);
+                codeGenerator, linkMapper, linkCache, BASE_URL);
     }
 
     private void saveReturnsTheSavedLink() {
@@ -166,6 +159,19 @@ class LinkServiceTest {
 
             verifyNoInteractions(linkRepository);
         }
+
+        @Test
+        void newLinkIsWrittenToCache() {
+            when(codeGenerator.generate()).thenReturn("abc1234");
+            saveReturnsTheSavedLink();
+            when(linkMapper.toCreateResponse(any(Link.class), eq(BASE_URL)))
+                    .thenReturn(new CreateLinkResponse("abc1234", BASE_URL + "/abc1234"));
+
+            service.create(new CreateLinkRequest(LONG_URL, null, null));
+
+            Link saved = captureSavedLink();
+            verify(linkCache).put(saved);
+        }
     }
 
     // ===================== resolve() =====================
@@ -205,6 +211,36 @@ class LinkServiceTest {
 
             assertThatThrownBy(() -> service.resolve("old1234"))
                     .isInstanceOf(LinkExpiredException.class);
+        }
+
+        @Test
+        void cacheHitSkipsDatabase() {
+            when(linkCache.get("abc1234")).thenReturn(Optional.of(LONG_URL));
+
+            assertThat(service.resolve("abc1234")).isEqualTo(LONG_URL);
+
+            verifyNoInteractions(linkRepository);
+        }
+
+        @Test
+        void cacheMissLoadsFromDatabaseAndCachesIt() {
+            var link = new Link("abc1234", LONG_URL, null);
+            when(linkRepository.findByShortCode("abc1234")).thenReturn(Optional.of(link));
+
+            service.resolve("abc1234");
+
+            verify(linkCache).put(link);
+        }
+
+        @Test
+        void expiredLinkIsNotCached() {
+            when(linkRepository.findByShortCode("old1234"))
+                    .thenReturn(Optional.of(new Link("old1234", LONG_URL, Instant.now().minusSeconds(60))));
+
+            assertThatThrownBy(() -> service.resolve("old1234"))
+                    .isInstanceOf(LinkExpiredException.class);
+
+            verify(linkCache, never()).put(any());
         }
     }
 
