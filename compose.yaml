@@ -1,6 +1,6 @@
 x-app: &app
   build: .
-  image: url-shortener:latest
+  image: ghcr.io/sashamelnyk0/url_shortener:latest
   profiles: ["full"]
   environment:
     DB_URL: jdbc:postgresql://postgres:5432/urlshortener
